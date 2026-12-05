@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  python-worker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install worker dependencies
+        run: |
+          python -m venv workers/hf_trainer/.venv
+          workers/hf_trainer/.venv/bin/pip install -q --upgrade pip
+          workers/hf_trainer/.venv/bin/pip install -q -r workers/hf_trainer/requirements-dev.txt
+      - name: Worker tests (no torch)
+        run: cd workers/hf_trainer && .venv/bin/python -m pytest tests -q --ignore=tests/test_smoke_train.py
+      - name: Smoke training test (CPU, tiny model)
+        run: |
+          workers/hf_trainer/.venv/bin/pip install -q torch --index-url https://download.pytorch.org/whl/cpu
+          cd workers/hf_trainer && .venv/bin/python -m pytest tests/test_smoke_train.py -q
+
+  rust-core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Core tests
+        run: cargo test -p vfs-core
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - run: npx vitest run
+      - run: npx vite build
+
+  tauri-build:
+    runs-on: ubuntu-22.04
+    needs: [python-worker, rust-core, frontend]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Linux system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - run: npm ci
+      - name: Build the desktop app
+        run: cargo build --manifest-path src-tauri/Cargo.toml --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vfs-studio-linux
+          path: src-tauri/target/release/vfs-studio

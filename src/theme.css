@@ -1,0 +1,23 @@
+:root {
+  --ion-color-primary: #3d6df5;
+  --ion-color-primary-contrast: #ffffff;
+  --ion-background-color: #0f1420;
+  --ion-text-color: #e8ecf4;
+  --ion-card-background: #1a2233;
+  --ion-item-background: #1a2233;
+}
+
+.workshop-hero { text-align: center; padding: 32px 16px 8px; }
+.workshop-hero h1 { font-size: 1.6rem; margin-bottom: 4px; }
+.workshop-hero p { color: #9aa7bd; margin-top: 0; }
+.goal-card { text-align: center; cursor: pointer; }
+.goal-card ion-icon { font-size: 2.4rem; margin-top: 12px; }
+.goal-card h2 { font-size: 1.05rem; }
+.goal-card p { color: #9aa7bd; font-size: 0.85rem; min-height: 2.4em; }
+.preset-card.selected, .goal-card.selected { outline: 2px solid var(--ion-color-primary); }
+.metric-good { color: #4ade80; }
+.metric-bad { color: #f87171; }
+.mono { font-family: ui-monospace, monospace; font-size: 0.85rem; }
+ion-card-title, ion-card-subtitle { color: #e8ecf4; }
+ion-card-subtitle { color: #9aa7bd; }
+ion-list-header ion-label { color: #e8ecf4; }

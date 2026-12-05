@@ -1,0 +1,15 @@
+[package]
+name = "vfs-studio"
+description = "Visual AI Fine-Tuning Studio desktop application"
+version.workspace = true
+edition.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+vfs-core = { path = "../crates/vfs-core" }
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

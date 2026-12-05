@@ -1,0 +1,12 @@
+node_modules/
+dist/
+target/
+.venv/
+__pycache__/
+*.pyc
+vfs-studio.db
+vfs-output/
+vfs-work/
+vfs-models/
+vfs-export/
+.DS_Store

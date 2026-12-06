@@ -128,7 +128,7 @@ def train(job: dict, emit) -> dict:
 
     if method in ("lora", "qlora"):
         lora_options = dict(DEFAULT_LORA)
-        lora_options.update(job.get("lora", {}))
+        lora_options.update(job.get("lora") or {})
         model = get_peft_model(model, LoraConfig(task_type="CAUSAL_LM", **lora_options))
 
     train_texts, val_texts = build_training_texts(job["dataset_path"])

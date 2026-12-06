@@ -56,6 +56,13 @@ impl CapabilityRegistry {
                 notes: "SFT on instruction/summarisation datasets".into(),
             },
             ModelCapability {
+                architecture_family: "tiny-decoder".into(),
+                task: TrainingTask::Chat,
+                methods: vec!["lora".into()],
+                engine_id: "burn-rust".into(),
+                notes: "Burn S1 smoke: LoRA on a built-in random tiny decoder (CPU). Not a Hugging Face model.".into(),
+            },
+            ModelCapability {
                 architecture_family: "vision-cnn".into(),
                 task: TrainingTask::ImageClassification,
                 methods: vec!["transfer".into()],

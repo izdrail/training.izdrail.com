@@ -73,7 +73,12 @@ impl WorkerProcess {
             if read == 0 {
                 return Err(CoreError::Worker("worker closed stdout".into()));
             }
-            let frame: Value = serde_json::from_str(buffer.trim())
+            let line = buffer.trim();
+            // Ignore stray log lines a library may have printed; protocol frames are JSON objects.
+            if !line.starts_with('{') {
+                continue;
+            }
+            let frame: Value = serde_json::from_str(line)
                 .map_err(|e| CoreError::Worker(format!("bad frame from worker: {e}")))?;
             if frame.get("event").is_some() {
                 if let (Some(cb), Ok(event)) = (

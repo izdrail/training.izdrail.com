@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/vfs-core", "src-tauri"]
+members = ["crates/vfs-core", "crates/vfs-burn", "src-tauri"]
 resolver = "2"
 
 [workspace.package]

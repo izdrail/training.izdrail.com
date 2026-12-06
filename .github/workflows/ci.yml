@@ -32,7 +32,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Core tests
-        run: cargo test -p vfs-core
+        run: cargo test -p vfs-core -p vfs-burn
 
   frontend:
     runs-on: ubuntu-latest
@@ -62,9 +62,61 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
       - run: npm ci
+      - name: Build the frontend (embedded into the binary)
+        run: npm run build
       - name: Build the desktop app
         run: cargo build --manifest-path src-tauri/Cargo.toml --release
+      - name: Build the self-test binary
+        run: cargo build -p vfs-core --release --bin vfs-selftest
       - uses: actions/upload-artifact@v4
         with:
           name: vfs-studio-linux
-          path: src-tauri/target/release/vfs-studio
+          path: target/release/vfs-studio
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vfs-selftest-linux
+          path: target/release/vfs-selftest
+
+  bundle-linux:
+    runs-on: ubuntu-22.04
+    needs: [tauri-build]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: vfs-studio-linux
+          path: dl/app
+      - uses: actions/download-artifact@v4
+        with:
+          name: vfs-selftest-linux
+          path: dl/selftest
+      - name: Build the bundled Python runtime
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: scripts/build-runtime.sh bundle/vfs-studio/runtime
+      - name: Assemble the bundle
+        run: |
+          cp dl/app/vfs-studio dl/selftest/vfs-selftest bundle/vfs-studio/
+          chmod +x bundle/vfs-studio/vfs-studio bundle/vfs-studio/vfs-selftest
+          tar czf vfs-studio-linux-bundle.tar.gz -C bundle vfs-studio
+          ls -lh vfs-studio-linux-bundle.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vfs-studio-linux-bundle
+          path: vfs-studio-linux-bundle.tar.gz
+          compression-level: 0
+
+  clean-machine-roundtrip:
+    runs-on: ubuntu-22.04
+    needs: [bundle-linux]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: vfs-studio-linux-bundle
+      - name: LoRA round trip in a clean container (no python installed, no env vars)
+        run: |
+          mkdir clean && tar xzf vfs-studio-linux-bundle.tar.gz -C clean
+          docker run --rm -v "$PWD/clean:/app" ubuntu:22.04 bash -c '
+            ! command -v python3 && echo "no system python: confirmed"
+            apt-get update -qq && apt-get install -y -qq ca-certificates >/dev/null
+            env -i PATH=/usr/bin:/bin HOME=/tmp /app/vfs-studio/vfs-selftest'

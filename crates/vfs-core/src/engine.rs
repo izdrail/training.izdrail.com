@@ -19,7 +19,7 @@ pub struct TrainingJob {
     pub preset: String, // "quick" | "balanced" | "quality"
     pub output_dir: String,
     pub work_dir: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lora: Option<serde_json::Value>,
 }
 
@@ -52,6 +52,11 @@ pub struct JobHandle {
     pub job_id: JobId,
     pub engine_id: String,
     pub started_at_epoch: u64,
+    /// Final state the engine reported: "completed", "cancelled" or "failed".
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub adapter_path: Option<String>,
 }
 
 pub trait TrainingBackend: Send + Sync {

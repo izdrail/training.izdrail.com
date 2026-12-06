@@ -12,6 +12,7 @@ pub mod hardware;
 pub mod hf;
 pub mod jobs;
 pub mod models;
+pub mod runtime;
 pub mod worker;
 
 pub use engine::{JobHandle, ModelCompatibility, TrainingBackend, TrainingJob, ValidationReport};

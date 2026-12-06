@@ -130,7 +130,11 @@ def serve(instream=None, out=None, max_requests: int = None) -> int:
 
 
 def main() -> int:
-    return serve()
+    # stdout carries the JSON-lines protocol only. Libraries (transformers' Trainer
+    # prints its log dicts) must not write to it, so route plain prints to stderr.
+    protocol_out = sys.stdout
+    sys.stdout = sys.stderr
+    return serve(out=protocol_out)
 
 
 if __name__ == "__main__":

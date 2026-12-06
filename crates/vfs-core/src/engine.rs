@@ -19,7 +19,7 @@ pub struct TrainingJob {
     pub preset: String, // "quick" | "balanced" | "quality"
     pub output_dir: String,
     pub work_dir: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lora: Option<serde_json::Value>,
 }
 

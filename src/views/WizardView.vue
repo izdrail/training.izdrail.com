@@ -4,7 +4,7 @@
       <ion-toolbar>
         <ion-buttons slot="start"><ion-back-button default-href="/" /></ion-buttons>
         <ion-title>{{ goalLabel(goal) }}</ion-title>
-        <ion-badge slot="end" v-if="api.previewMode" color="warning" style="margin-right: 12px">Browser preview</ion-badge>
+        <ion-badge slot="end" v-if="api.previewMode" color="warning" style="margin-right: 12px">Web version</ion-badge>
       </ion-toolbar>
     </ion-header>
     <ion-content>

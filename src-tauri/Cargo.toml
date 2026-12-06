@@ -4,6 +4,12 @@ description = "Visual AI Fine-Tuning Studio desktop application"
 version.workspace = true
 edition.workspace = true
 
+[features]
+# Embed ../dist in the binary instead of loading build.devUrl (http://localhost:1420).
+# Plain `cargo build --release` does not enable this by itself; `tauri build` does.
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

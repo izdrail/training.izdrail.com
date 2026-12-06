@@ -119,6 +119,13 @@
       <!-- Step 4: teach -->
       <div v-if="step === 'train'" class="ion-padding">
         <h2>Teaching {{ chosenModel?.repo_id }}</h2>
+        <label v-if="!training && !adapterPath" class="engine-pick">
+          Training engine
+          <select v-model="engine" data-testid="engine-select">
+            <option value="hf-python">Python (Hugging Face), default</option>
+            <option value="burn-rust">Burn (Rust), smoke test on a built-in tiny model</option>
+          </select>
+        </label>
         <ion-button v-if="!training && !adapterPath" size="large" @click="start">Start teaching</ion-button>
         <ion-progress-bar :value="progress" />
         <p>{{ statusLine }}</p>
@@ -286,6 +293,8 @@ async function selectPreset(name: string) {
   }
 }
 
+const engine = ref('hf-python')
+
 async function start() {
   training.value = true
   trainError.value = ''
@@ -322,7 +331,7 @@ async function start() {
           training.value = false
           break
       }
-    })
+    }, engine.value)
   } catch (e) {
     trainError.value = String(e)
     training.value = false

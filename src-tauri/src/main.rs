@@ -18,15 +18,16 @@ use vfs_core::TrainingBackend;
 struct AppState {
     store: Arc<Mutex<Store>>,
     engine: Arc<HfPythonEngine>,
+    burn: Arc<vfs_burn::BurnEngine>,
     hf: Arc<HfClient>,
 }
 
 fn worker_python() -> String {
-    std::env::var("VFS_WORKER_PYTHON").unwrap_or_else(|_| "python3".into())
+    vfs_core::runtime::locate().python
 }
 
 fn worker_dir() -> String {
-    std::env::var("VFS_WORKER_DIR").unwrap_or_else(|_| "../workers/hf_trainer".into())
+    vfs_core::runtime::locate().worker_dir
 }
 
 #[tauri::command]
@@ -129,7 +130,7 @@ fn delete_project(state: State<AppState>, id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn start_training(app: AppHandle, state: State<AppState>, project_id: Option<String>, job: TrainingJob) -> Result<(), String> {
+fn start_training(app: AppHandle, state: State<AppState>, project_id: Option<String>, job: TrainingJob, engine: Option<String>) -> Result<(), String> {
     let job_id = job.job_id.clone();
     {
         let store = state.store.lock().map_err(|e| e.to_string())?;
@@ -141,7 +142,12 @@ fn start_training(app: AppHandle, state: State<AppState>, project_id: Option<Str
     // Training runs for minutes. Run it on its own thread so the UI thread never blocks
     // and `cancel_training` can reach the engine while it runs. Progress and the final
     // state reach the UI as `training-event`s.
-    let engine = state.engine.clone();
+    // Python stays the default; the Burn engine is opt-in per job.
+    let engine: Arc<dyn TrainingBackend> = match engine.as_deref() {
+        Some("burn-rust") => state.burn.clone(),
+        None | Some("hf-python") | Some("") => state.engine.clone(),
+        Some(other) => return Err(format!("unknown training engine '{other}'")),
+    };
     let store = state.store.clone();
     std::thread::spawn(move || {
         let terminal_seen = Arc::new(AtomicBool::new(false));
@@ -177,7 +183,8 @@ fn start_training(app: AppHandle, state: State<AppState>, project_id: Option<Str
 
 #[tauri::command]
 fn cancel_training(state: State<AppState>, job_id: String) -> Result<(), String> {
-    state.engine.cancel(&job_id).map_err(|e| e.to_string())
+    // The job is running on exactly one engine; try each until one knows it.
+    state.engine.cancel(&job_id).or_else(|_| state.burn.cancel(&job_id)).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -231,7 +238,16 @@ struct BootInfo {
 }
 
 fn main() {
-    let db_path = std::env::var("VFS_DB_PATH").unwrap_or_else(|_| "vfs-studio.db".into());
+    let db_path = std::env::var("VFS_DB_PATH").unwrap_or_else(|_| {
+        // Bundled/installed builds keep the database in the per-user data dir.
+        if vfs_core::runtime::locate().bundled {
+            let dir = vfs_core::runtime::data_dir();
+            let _ = std::fs::create_dir_all(&dir);
+            dir.join("vfs-studio.db").to_string_lossy().into()
+        } else {
+            "vfs-studio.db".into()
+        }
+    });
     let store = Store::open(&db_path).expect("open project database");
     let engine = HfPythonEngine::new(&worker_python(), &worker_dir());
     let hf = HfClient::new(std::env::var("HF_TOKEN").ok());
@@ -241,6 +257,7 @@ fn main() {
         .manage(AppState {
             store: Arc::new(Mutex::new(store)),
             engine: Arc::new(engine),
+            burn: Arc::new(vfs_burn::BurnEngine::new()),
             hf: Arc::new(hf),
         })
         .invoke_handler(tauri::generate_handler![

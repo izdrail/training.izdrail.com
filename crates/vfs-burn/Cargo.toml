@@ -1,0 +1,10 @@
+[package]
+name = "vfs-burn"
+description = "Burn-native training engine (S1: tiny-decoder LoRA smoke on CPU)"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+vfs-core = { path = "../vfs-core" }
+burn = { version = "0.22", default-features = false, features = ["std", "flex", "autodiff", "optim"] }
+serde_json = "1"

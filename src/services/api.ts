@@ -91,7 +91,7 @@ interface Bridge {
   validateJob(job: TrainingJobSpec): Promise<{ ok: boolean; errors: string[]; warnings: string[] }>
   estimateJob(job: Record<string, unknown>): Promise<MemoryEstimate>
   downloadModel(repoId: string, cacheDir: string): Promise<{ local_path: string }>
-  startTraining(job: TrainingJobSpec, onEvent: TrainingEventHandler): Promise<void>
+  startTraining(job: TrainingJobSpec, onEvent: TrainingEventHandler, engine?: string): Promise<void>
   cancelTraining(jobId: string): Promise<void>
   exportModel(job: Record<string, unknown>, format: string, destination: string, quantization?: string): Promise<Record<string, unknown>>
   compareModels(job: Record<string, unknown>, prompt: string): Promise<{ base_response: string; finetuned_response: string }>
@@ -117,9 +117,9 @@ function tauriBridge(): Bridge {
     validateJob: (job) => invoke('validate_job', { job }) as Promise<{ ok: boolean; errors: string[]; warnings: string[] }>,
     estimateJob: (job) => invoke('estimate_job', { job }) as Promise<MemoryEstimate>,
     downloadModel: (repoId, cacheDir) => invoke('download_model', { repoId, cacheDir }) as Promise<{ local_path: string }>,
-    startTraining: async (job, onEvent) => {
+    startTraining: async (job, onEvent, engine) => {
       window.__TAURI__!.event!.listen('training-event', (e) => onEvent(e.payload as Record<string, unknown>))
-      await invoke('start_training', { job })
+      await invoke('start_training', { job, engine: engine ?? null })
     },
     cancelTraining: (jobId) => invoke('cancel_training', { jobId }) as Promise<void>,
     exportModel: (job, format, destination, quantization) =>

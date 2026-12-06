@@ -12,6 +12,7 @@ use vfs_core::engine::TrainingJob;
 use vfs_core::hf::HfClient;
 use vfs_core::jobs::HfPythonEngine;
 use vfs_core::models::CapabilityRegistry;
+use vfs_core::TrainingBackend;
 
 struct AppState {
     store: Mutex<Store>,
@@ -40,8 +41,6 @@ fn detect_hardware() -> serde_json::Value {
 
 #[tauri::command]
 fn list_presets(state: State<AppState>) -> Result<serde_json::Value, String> {
-    let mut worker = None;
-    let _ = &mut worker;
     // Presets live in the worker; ask it so the two never drift.
     let result = state
         .engine

@@ -67,4 +67,4 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: vfs-studio-linux
-          path: src-tauri/target/release/vfs-studio
+          path: target/release/vfs-studio

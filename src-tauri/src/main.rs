@@ -3,7 +3,8 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
@@ -15,9 +16,9 @@ use vfs_core::models::CapabilityRegistry;
 use vfs_core::TrainingBackend;
 
 struct AppState {
-    store: Mutex<Store>,
-    engine: HfPythonEngine,
-    hf: HfClient,
+    store: Arc<Mutex<Store>>,
+    engine: Arc<HfPythonEngine>,
+    hf: Arc<HfClient>,
 }
 
 fn worker_python() -> String {
@@ -49,13 +50,21 @@ fn list_presets(state: State<AppState>) -> Result<serde_json::Value, String> {
     Ok(result)
 }
 
+/// Run blocking work (network, worker round trips) off the UI thread.
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
-fn search_models(state: State<AppState>, query: String, task: Option<String>, limit: Option<u32>) -> Result<serde_json::Value, String> {
-    let models = state
-        .hf
-        .search(&query, task.as_deref(), limit.unwrap_or(20))
-        .map_err(|e| e.to_string())?;
-    serde_json::to_value(models).map_err(|e| e.to_string())
+async fn search_models(state: State<'_, AppState>, query: String, task: Option<String>, limit: Option<u32>) -> Result<serde_json::Value, String> {
+    let hf = state.hf.clone();
+    blocking(move || {
+        let models = hf
+            .search(&query, task.as_deref(), limit.unwrap_or(20))
+            .map_err(|e| e.to_string())?;
+        serde_json::to_value(models).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -87,13 +96,16 @@ fn estimate_job(state: State<AppState>, job: serde_json::Value) -> Result<serde_
 }
 
 #[tauri::command]
-fn download_model(state: State<AppState>, repo_id: String, cache_dir: String) -> Result<serde_json::Value, String> {
-    state
-        .engine
-        .with_worker_public(|w| {
-            w.call("hf_download", serde_json::json!({"repo_id": repo_id, "cache_dir": cache_dir}), None)
-        })
-        .map_err(|e| e.to_string())
+async fn download_model(state: State<'_, AppState>, repo_id: String, cache_dir: String) -> Result<serde_json::Value, String> {
+    let engine = state.engine.clone();
+    blocking(move || {
+        engine
+            .with_worker_public(|w| {
+                w.call("hf_download", serde_json::json!({"repo_id": repo_id, "cache_dir": cache_dir}), None)
+            })
+            .map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -124,16 +136,42 @@ fn start_training(app: AppHandle, state: State<AppState>, project_id: Option<Str
         store
             .record_job(project_id.as_deref(), &job, &chrono_free_now())
             .map_err(|e| e.to_string())?;
+        store.set_job_status(&job_id, "running", None).map_err(|e| e.to_string())?;
     }
-    let app_for_events = app.clone();
-    let job_id_for_events = job_id.clone();
-    let on_event = Box::new(move |event: vfs_core::TrainingEvent| {
-        let _ = app_for_events.emit("training-event", &event);
-        let _ = &job_id_for_events;
+    // Training runs for minutes. Run it on its own thread so the UI thread never blocks
+    // and `cancel_training` can reach the engine while it runs. Progress and the final
+    // state reach the UI as `training-event`s.
+    let engine = state.engine.clone();
+    let store = state.store.clone();
+    std::thread::spawn(move || {
+        let terminal_seen = Arc::new(AtomicBool::new(false));
+        let app_for_events = app.clone();
+        let seen = terminal_seen.clone();
+        let on_event = Box::new(move |event: vfs_core::TrainingEvent| {
+            if matches!(
+                event,
+                vfs_core::TrainingEvent::Completed { .. }
+                    | vfs_core::TrainingEvent::Failed { .. }
+                    | vfs_core::TrainingEvent::Cancelled { .. }
+            ) {
+                seen.store(true, Ordering::SeqCst);
+            }
+            let _ = app_for_events.emit("training-event", &event);
+        });
+        let outcome = engine.start(&job, on_event);
+        let (status, adapter, error) = match &outcome {
+            Ok(handle) => (handle.status.clone(), handle.adapter_path.clone(), None),
+            Err(err) => ("failed".to_string(), None, Some(err.to_string())),
+        };
+        if let Ok(store) = store.lock() {
+            let _ = store.set_job_status(&job_id, &status, adapter.as_deref());
+        }
+        if let Some(error) = error {
+            if !terminal_seen.load(Ordering::SeqCst) {
+                let _ = app.emit("training-event", &vfs_core::TrainingEvent::Failed { job_id: job_id.clone(), error });
+            }
+        }
     });
-    state.engine.start(&job, on_event).map_err(|e| e.to_string())?;
-    let store = state.store.lock().map_err(|e| e.to_string())?;
-    store.set_job_status(&job_id, "completed", None).map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -143,28 +181,34 @@ fn cancel_training(state: State<AppState>, job_id: String) -> Result<(), String>
 }
 
 #[tauri::command]
-fn export_model(state: State<AppState>, job: serde_json::Value, format: String, destination: String, quantization: Option<String>) -> Result<serde_json::Value, String> {
-    state
-        .engine
-        .with_worker_public(|w| {
-            w.call(
-                "export",
-                serde_json::json!({
-                    "job": job, "format": format, "destination": destination,
-                    "quantization": quantization.unwrap_or_else(|| "Q4_K_M".into()),
-                }),
-                None,
-            )
-        })
-        .map_err(|e| e.to_string())
+async fn export_model(state: State<'_, AppState>, job: serde_json::Value, format: String, destination: String, quantization: Option<String>) -> Result<serde_json::Value, String> {
+    let engine = state.engine.clone();
+    blocking(move || {
+        engine
+            .with_worker_public(|w| {
+                w.call(
+                    "export",
+                    serde_json::json!({
+                        "job": job, "format": format, "destination": destination,
+                        "quantization": quantization.unwrap_or_else(|| "Q4_K_M".into()),
+                    }),
+                    None,
+                )
+            })
+            .map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-fn compare_models(state: State<AppState>, job: serde_json::Value, prompt: String) -> Result<serde_json::Value, String> {
-    state
-        .engine
-        .with_worker_public(|w| w.call("compare", serde_json::json!({"job": job, "prompt": prompt}), None))
-        .map_err(|e| e.to_string())
+async fn compare_models(state: State<'_, AppState>, job: serde_json::Value, prompt: String) -> Result<serde_json::Value, String> {
+    let engine = state.engine.clone();
+    blocking(move || {
+        engine
+            .with_worker_public(|w| w.call("compare", serde_json::json!({"job": job, "prompt": prompt}), None))
+            .map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -195,9 +239,9 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState {
-            store: Mutex::new(store),
-            engine,
-            hf,
+            store: Arc::new(Mutex::new(store)),
+            engine: Arc::new(engine),
+            hf: Arc::new(hf),
         })
         .invoke_handler(tauri::generate_handler![
             detect_hardware,

@@ -18,6 +18,9 @@ pub struct HfPythonEngine {
     python: String,
     worker_dir: String,
     worker: Mutex<Option<WorkerProcess>>,
+    /// job_id -> work_dir, so `cancel` can signal a running job without
+    /// taking the worker lock (which `start` holds for the whole run).
+    job_dirs: Mutex<std::collections::HashMap<String, String>>,
 }
 
 impl HfPythonEngine {
@@ -26,6 +29,7 @@ impl HfPythonEngine {
             python: python.into(),
             worker_dir: worker_dir.into(),
             worker: Mutex::new(None),
+            job_dirs: Mutex::new(std::collections::HashMap::new()),
         }
     }
 
@@ -111,23 +115,48 @@ impl TrainingBackend for HfPythonEngine {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
-        self.with_worker(|w| {
-            w.call("start", json!({"job": job}), Some(&mut |event| forward(event)))?;
-            Ok(())
-        })?;
+        if let Ok(mut dirs) = self.job_dirs.lock() {
+            dirs.insert(job.job_id.clone(), job.work_dir.clone());
+        }
+        let result = self.with_worker(|w| w.call("start", json!({"job": job}), Some(&mut |event| forward(event))));
+        if let Ok(mut dirs) = self.job_dirs.lock() {
+            dirs.remove(&job.job_id);
+        }
+        let result = result?;
+        let status = result
+            .get("status")
+            .and_then(|v| v.as_str())
+            .unwrap_or("completed")
+            .to_string();
         Ok(JobHandle {
             job_id: job.job_id.clone(),
             engine_id: self.id().into(),
             started_at_epoch: started_at,
+            status,
+            adapter_path: result.get("adapter_path").and_then(|v| v.as_str()).map(String::from),
         })
     }
 
     fn cancel(&self, job_id: &str) -> Result<()> {
-        self.with_worker(|w| {
-            w.call("cancel", json!({"job_id": job_id, "work_dir": "."}), None)?;
-            Ok(())
-        })
+        // The worker is busy inside `start` and the worker lock is held, so write the
+        // same flag file the worker's `request_cancel` writes. The trainer polls it.
+        let work_dir = self
+            .job_dirs
+            .lock()
+            .map_err(|_| CoreError::Worker("lock poisoned".into()))?
+            .get(job_id)
+            .cloned()
+            .ok_or_else(|| CoreError::InvalidJob(format!("no running job with id {job_id}")))?;
+        write_cancel_flag(&work_dir, job_id)
     }
+}
+
+/// Mirrors `hf_trainer.trainer.request_cancel`: `<work_dir>/.vfs_cancel/<job_id>`.
+pub fn write_cancel_flag(work_dir: &str, job_id: &str) -> Result<()> {
+    let dir = Path::new(work_dir).join(".vfs_cancel");
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(dir.join(job_id), "cancel")?;
+    Ok(())
 }
 
 impl HfPythonEngine {
@@ -226,11 +255,34 @@ mod tests {
             Ok(ValidationReport { ok: true, errors: vec![], warnings: vec![] })
         }
         fn start(&self, job: &TrainingJob, _on_event: Box<dyn Fn(TrainingEvent) + Send>) -> Result<JobHandle> {
-            Ok(JobHandle { job_id: job.job_id.clone(), engine_id: self.id.into(), started_at_epoch: 0 })
+            Ok(JobHandle { job_id: job.job_id.clone(), engine_id: self.id.into(), started_at_epoch: 0, status: "completed".into(), adapter_path: None })
         }
         fn cancel(&self, _job_id: &str) -> Result<()> {
             Ok(())
         }
+    }
+
+    #[test]
+    fn cancel_flag_is_written_without_the_worker_lock() {
+        let dir = std::env::temp_dir().join(format!("vfs-cancel-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let engine = HfPythonEngine::new("python3", "does-not-matter");
+        // Simulate `start` holding the worker lock for the whole run.
+        let _held = engine.worker.lock().unwrap();
+        engine
+            .job_dirs
+            .lock()
+            .unwrap()
+            .insert("job-1".into(), dir.to_string_lossy().into());
+        engine.cancel("job-1").expect("cancel must not wait for the worker lock");
+        assert!(dir.join(".vfs_cancel").join("job-1").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cancel_unknown_job_is_an_error() {
+        let engine = HfPythonEngine::new("python3", "x");
+        assert!(engine.cancel("nope").is_err());
     }
 
     #[test]

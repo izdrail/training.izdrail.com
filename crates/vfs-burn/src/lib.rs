@@ -24,6 +24,8 @@ use vfs_core::events::TrainingEvent;
 use vfs_core::models::{CapabilityRegistry, ModelCapability, ModelReference};
 use vfs_core::{CoreError, Result};
 
+pub mod llama;
+
 pub const ENGINE_ID: &str = "burn-rust";
 pub const FAMILY: &str = "tiny-decoder";
 const VOCAB: usize = 256; // raw bytes: no tokenizer files needed
